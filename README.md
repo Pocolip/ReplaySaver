@@ -35,6 +35,7 @@ Find the extension at this link: [ReplaySaver](https://chromewebstore.google.com
 3. **Replay Generation**: The extension sends the `/savereplay` command to Pokemon Showdown
 4. **Link Extraction**: It constructs the replay URL and saves it locally
 5. **Storage**: All replay data is stored in your browser's local storage
+6. **Elo Changes**: After a rated battle, the replay is uploaded once more so it includes the rating changes
 
 ## Usage
 
@@ -51,6 +52,8 @@ Find the extension at this link: [ReplaySaver](https://chromewebstore.google.com
 
 - `manifest.json` - Extension configuration
 - `content.js` - Main script that monitors battles and saves replays
+- `inject-script.js` - Runs inside the Showdown page to detect battle starts and ends
+- `background.js` - Writes replays to storage and looks up winners
 - `popup.html` - Extension popup interface
 - `popup.js` - Popup functionality and UI logic
 
