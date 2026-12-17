@@ -1,295 +1,271 @@
-document.addEventListener('DOMContentLoaded', function() {
-  const replayList = document.getElementById('replayList');
-  const clearAllButton = document.getElementById('clearAll');
-  
-  // Add a status message area
-  const statusElement = document.createElement('div');
-  statusElement.id = 'statusMessage';
-  statusElement.className = 'status-message';
-  document.body.insertBefore(statusElement, replayList);
-  
-  // Debug to console - useful for troubleshooting
-  console.log('Pokemon Showdown Replay Saver popup loaded');
-  
-  // Check if storage is properly accessible
-  function checkStorage() {
-    chrome.storage.local.get(null, function(items) {
-      console.log('All storage items:', items);
-    });
+const replayList = document.getElementById('replayList');
+const emptyState = document.getElementById('emptyState');
+const statusElement = document.getElementById('statusMessage');
+
+const MAX_WINNER_LOOKUPS = 4;
+
+let replays = []; // in storage order (oldest first)
+const rows = new Map(); // url -> { element, meta, signature }
+const pendingDeletes = new Set(); // removed from the list, not yet from storage
+
+// ---- Status line -----------------------------------------------------------
+
+let statusTimer;
+
+function showStatus(message, isError = false) {
+  clearTimeout(statusTimer);
+  statusElement.textContent = message;
+  statusElement.className = isError ? 'error' : 'success';
+  statusTimer = setTimeout(() => {
+    statusElement.textContent = '';
+    statusElement.className = '';
+  }, 3000);
+}
+
+// ---- Storage ---------------------------------------------------------------
+
+// All writes go through background.js
+async function send(message) {
+  const response = await chrome.runtime.sendMessage(message);
+  if (!response || !response.ok) {
+    throw new Error(response ? response.error : 'No response from background');
   }
-  
-  // Call this to see what's in storage when popup loads
-  checkStorage();
-  
-  // Show a status message
-  function showStatus(message, isError = false) {
-    statusElement.textContent = message;
-    statusElement.className = isError ? 'status-message error' : 'status-message success';
-    statusElement.style.display = 'block';
-    
-    setTimeout(() => {
-      statusElement.style.display = 'none';
-    }, 3000);
+  return response;
+}
+
+async function loadReplays() {
+  const data = await chrome.storage.local.get('replays');
+  setReplays(data.replays || []);
+}
+
+// Takes the list as read from storage, which may not have the latest deletes yet
+function setReplays(stored) {
+  const byUrl = new Map(stored.map((replay) => [replay.url, replay]));
+  for (const url of pendingDeletes) {
+    if (!byUrl.delete(url)) pendingDeletes.delete(url);
   }
-  
-  // Fetch replay winner from log if not already cached
-  async function fetchReplayWinner(replay, replayUrl) {
-    if (replay.winner) {
-      return replay.winner;
-    }
-    
-    try {
-      const logUrl = replayUrl + '.log';
-      console.log(`Fetching replay log for missing winner: ${logUrl}`);
-      
-      const response = await fetch(logUrl);
-      const logText = await response.text();
-      
-      // Parse the log to find the winner
-      const lines = logText.split('\n');
-      let winner = null;
-      
-      for (const line of lines) {
-        if (line.startsWith('|win|')) {
-          winner = line.substring(5);
-          break;
-        }
-      }
-      
-      if (winner) {
-        console.log(`Found winner: ${winner} for replay ${replayUrl}`);
-        
-        // Update the stored replay with winner information
-        chrome.storage.local.get('replays', (data) => {
-          const replays = data.replays || [];
-          const replayIndex = replays.findIndex(r => r.url === replayUrl);
-          if (replayIndex !== -1) {
-            replays[replayIndex].winner = winner;
-            chrome.storage.local.set({ replays }, () => {
-              console.log(`Updated replay with winner: ${winner}`);
-              // Reload replays to show the updated information
-              loadReplays();
-            });
-          }
-        });
-      }
-      
-      return winner;
-    } catch (error) {
-      console.error(`Error fetching replay log: ${error.message}`);
-      return null;
-    }
+  replays = [...byUrl.values()];
+  render();
+}
+
+// ---- Rendering -------------------------------------------------------------
+
+function el(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text) element.textContent = text;
+  return element;
+}
+
+// Showdown treats names as equal if their letters and digits match
+function toID(name) {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+function renderPlayers(replay) {
+  const container = el('div', 'replay-players');
+  const players = replay.players || [];
+  if (players.length === 0) {
+    container.textContent = 'Unknown Players';
+    return container;
   }
-  
-  // Format player names with winner/loser styling
-  function formatPlayers(players, winner) {
-    if (!players || players.length === 0) {
-      return 'Unknown Players';
+
+  const isWinner = (player) =>
+    player === replay.winner || (toID(player) !== '' && toID(player) === toID(replay.winner));
+  const hasResult = Boolean(replay.winner) && players.some(isWinner);
+
+  players.forEach((player, i) => {
+    if (i > 0) container.append(' vs ');
+    if (!hasResult) {
+      container.append(player);
+      return;
     }
-    
-    if (!winner) {
-      // No winner information, show players normally
-      return players.join(' vs ');
-    }
-    
-    // Split players and determine who won/lost
-    const formattedPlayers = players.map(player => {
-      if (player === winner) {
-        return `<span class="winner">${player} <small class="result-indicator">W</small></span>`;
-      } else {
-        return `<span class="loser">${player} <small class="result-indicator">L</small></span>`;
-      }
-    });
-    
-    return formattedPlayers.join(' vs ');
-  }
-  
-  // Load saved replays
-  function loadReplays() {
-    console.log('Loading replays from storage...');
-    chrome.storage.local.get('replays', (data) => {
-      console.log('Replay data from storage:', data);
-      
-      const replays = data.replays || [];
-      console.log('Found ' + replays.length + ' replays');
-      
-      if (replays.length === 0) {
-        replayList.innerHTML = `
-          <div class="empty-state">
-            <p>No replays saved yet.</p>
-            <p>Replays will automatically be saved when your battles start.</p>
-          </div>
-        `;
-        return;
-      }
-      
-      // Sort by most recent first
-      replays.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-      
-      // Display replays
-      replayList.innerHTML = '';
-      replays.forEach((replay, displayIndex) => {
-        const replayDate = new Date(replay.timestamp);
-        const formattedDate = replayDate.toLocaleDateString() + ' ' + 
-                             replayDate.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
-        
-        const replayItem = document.createElement('div');
-        replayItem.className = 'replay-item';
-        
-        // Check if we need to fetch winner information
-        if (!replay.winner && replay.players && replay.players.length > 0) {
-          // Fetch winner in the background
-          fetchReplayWinner(replay, replay.url);
-        }
-                
-        replayItem.innerHTML = `
-          <div class="replay-meta">
-            <div class="replay-format">${replay.format || 'Pokemon Showdown Battle'}</div>
-            <div class="replay-players">${formatPlayers(replay.players, replay.winner)}</div>
-            <div class="replay-time">${formattedDate}</div>
-          </div>
-          <div class="replay-actions">
-            <button class="open-replay" data-url="${replay.url}">Open</button>
-            <button class="copy-replay" data-url="${replay.url}">Copy Link</button>
-            <button class="delete-replay" data-url="${replay.url}">Delete</button>
-          </div>
-        `;
-        replayList.appendChild(replayItem);
-      });
-      
-      // Add event listeners for buttons
-      document.querySelectorAll('.open-replay').forEach(button => {
-        button.addEventListener('click', function() {
-          console.log('Opening replay:', this.getAttribute('data-url'));
-          chrome.tabs.create({ url: this.getAttribute('data-url') });
-        });
-      });
-      
-      document.querySelectorAll('.copy-replay').forEach(button => {
-        button.addEventListener('click', function() {
-          const url = this.getAttribute('data-url');
-          console.log('Copying replay URL:', url);
-          navigator.clipboard.writeText(url).then(() => {
-            const originalText = this.textContent;
-            this.textContent = 'Copied!';
-            setTimeout(() => { this.textContent = originalText; }, 1500);
-            showStatus('Replay link copied to clipboard!');
-          });
-        });
-      });
-      
-      document.querySelectorAll('.delete-replay').forEach(button => {
-        button.addEventListener('click', function() {
-          const replayUrl = this.getAttribute('data-url');
-          console.log('Deleting replay with URL:', replayUrl);
-          
-          chrome.storage.local.get('replays', (data) => {
-            const replays = data.replays || [];
-            
-            // Find the replay by URL instead of using display index
-            const replayIndex = replays.findIndex(replay => replay.url === replayUrl);
-            
-            if (replayIndex !== -1) {
-              console.log(`Found replay at storage index ${replayIndex}, deleting...`);
-              replays.splice(replayIndex, 1);
-              chrome.storage.local.set({ replays }, () => {
-                loadReplays();
-                showStatus('Replay deleted successfully!');
-              });
-            } else {
-              console.error('Replay not found for deletion:', replayUrl);
-              showStatus('Error: Replay not found for deletion', true);
-            }
-          });
-        });
-      });
-    });
-  }
-  
-  // Clear all replays
-  clearAllButton.addEventListener('click', function() {
-    console.log('Clear all button clicked');
-    if (confirm('Are you sure you want to delete all saved replays?')) {
-      console.log('Confirmed clearing all replays');
-      chrome.storage.local.set({ replays: [] }, () => {
-        loadReplays();
-        showStatus('All replays cleared!');
-      });
-    }
+    const won = isWinner(player);
+    const name = el('span', won ? 'winner' : 'loser', player + ' ');
+    name.append(el('small', 'result-indicator', won ? 'W' : 'L'));
+    container.append(name);
   });
-  
-  // Add a manual refresh button
-  const refreshButton = document.createElement('button');
-  refreshButton.textContent = 'Refresh List';
-  refreshButton.style.marginLeft = '10px';
-  refreshButton.addEventListener('click', () => {
-    loadReplays();
-    showStatus('Replay list refreshed!');
-  });
-  document.querySelector('.header').appendChild(refreshButton);
-  
-  // Add a copy all links button
-  const copyAllButton = document.createElement('button');
-  copyAllButton.textContent = 'Copy All Links';
-  copyAllButton.style.marginLeft = '10px';
-  copyAllButton.addEventListener('click', () => {
-    chrome.storage.local.get('replays', (data) => {
-      const replays = data.replays || [];
-      
-      if (replays.length === 0) {
-        showStatus('No replays to copy!', true);
-        return;
+  container.title = players.join(' vs ');
+  return container;
+}
+
+function renderMeta(meta, replay) {
+  const date = new Date(replay.timestamp);
+  const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  meta.replaceChildren(
+    el('div', 'replay-format', replay.format || 'Pokemon Showdown Battle'),
+    renderPlayers(replay),
+    el('div', 'replay-time', `${date.toLocaleDateString()} ${time}`)
+  );
+}
+
+function createRow(replay) {
+  const element = el('div', 'replay-item');
+  element.dataset.url = replay.url;
+  const meta = el('div', 'replay-meta');
+  const actions = el('div', 'replay-actions');
+  actions.append(
+    el('button', 'open-replay', 'Open'),
+    el('button', 'copy-replay', 'Copy Link'),
+    el('button', 'delete-replay', 'Delete')
+  );
+  element.append(meta, actions);
+  return { element, meta, signature: null };
+}
+
+// Bring the list in line with `replays`, touching only the rows that changed, so
+// buttons are never replaced under the cursor.
+function render() {
+  const urls = new Set(replays.map((replay) => replay.url));
+  for (const [url, row] of rows) {
+    if (!urls.has(url)) {
+      row.element.remove();
+      rows.delete(url);
+    }
+  }
+
+  const newestFirst = [...replays].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+  let next = replayList.firstChild;
+  for (const replay of newestFirst) {
+    let row = rows.get(replay.url);
+    if (!row) {
+      row = createRow(replay);
+      rows.set(replay.url, row);
+    }
+
+    const signature = JSON.stringify([
+      replay.format, replay.players, replay.winner, replay.timestamp
+    ]);
+    if (row.signature !== signature) {
+      renderMeta(row.meta, replay);
+      row.signature = signature;
+    }
+
+    if (row.element === next) {
+      next = next.nextSibling;
+    } else {
+      replayList.insertBefore(row.element, next);
+    }
+  }
+
+  emptyState.hidden = replays.length > 0;
+}
+
+// ---- Winner lookup ---------------------------------------------------------
+
+// Fill in missing results a few at a time, once per popup. Rows update through
+// the storage listener below.
+function lookUpMissingWinners() {
+  const missing = replays
+    .filter((r) => !r.winner && !r.noWinner && r.players && r.players.length > 0)
+    .reverse(); // newest first
+
+  const worker = async () => {
+    while (missing.length > 0) {
+      const { url, timestamp } = missing.shift();
+      if (!rows.has(url)) continue; // deleted in the meantime
+      try {
+        await send({ type: 'fetchWinner', url, timestamp });
+      } catch (error) {
+        console.warn(`Could not look up the winner of ${url}:`, error.message);
       }
-      
-      // Create a string with all replay URLs, one per line
-      const linksText = replays.map(replay => replay.url).join('\n');
-      
-      navigator.clipboard.writeText(linksText).then(() => {
-        showStatus(`Copied ${replays.length} replay links to clipboard!`);
-      }).catch(err => {
-        console.error('Failed to copy links:', err);
-        showStatus('Failed to copy links to clipboard', true);
-      });
-    });
-  });
-  document.querySelector('.header').appendChild(copyAllButton);
-  
-  // Add export replays button
-  const exportButton = document.createElement('button');
-  exportButton.textContent = 'Export Data';
-  exportButton.style.marginLeft = '10px';
-  exportButton.addEventListener('click', () => {
-    chrome.storage.local.get('replays', (data) => {
-      const replays = data.replays || [];
-      
-      if (replays.length === 0) {
-        showStatus('No replays to export!', true);
-        return;
-      }
-      
-      // Create JSON export
-      const exportData = {
-        exportDate: new Date().toISOString(),
-        replayCount: replays.length,
-        replays: replays
-      };
-      
-      const dataStr = JSON.stringify(exportData, null, 2);
-      const dataBlob = new Blob([dataStr], { type: 'application/json' });
-      const url = URL.createObjectURL(dataBlob);
-      
-      // Create download link
-      const downloadLink = document.createElement('a');
-      downloadLink.href = url;
-      downloadLink.download = `pokemon-showdown-replays-${new Date().toISOString().split('T')[0]}.json`;
-      downloadLink.click();
-      
-      URL.revokeObjectURL(url);
-      showStatus(`Exported ${replays.length} replays to JSON file!`);
-    });
-  });
-  document.querySelector('.header').appendChild(exportButton);
-  
-  // Initial load
-  loadReplays();
+    }
+  };
+  for (let i = 0; i < MAX_WINNER_LOOKUPS; i++) worker();
+}
+
+// ---- Actions ---------------------------------------------------------------
+
+const copyTimers = new WeakMap();
+
+async function copyReplay(url, button) {
+  try {
+    await navigator.clipboard.writeText(url);
+  } catch (error) {
+    showStatus('Failed to copy link', true);
+    return;
+  }
+  clearTimeout(copyTimers.get(button));
+  button.textContent = 'Copied!';
+  copyTimers.set(button, setTimeout(() => { button.textContent = 'Copy Link'; }, 1500));
+  showStatus('Link copied!');
+}
+
+async function deleteReplay(url) {
+  // Take the row out right away; storage catches up in the background
+  pendingDeletes.add(url);
+  replays = replays.filter((replay) => replay.url !== url);
+  render();
+  showStatus('Replay deleted');
+  try {
+    await send({ type: 'delete', url });
+  } catch (error) {
+    pendingDeletes.delete(url);
+    await loadReplays();
+    showStatus('Failed to delete replay', true);
+  }
+}
+
+replayList.addEventListener('click', (event) => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  const { url } = button.closest('.replay-item').dataset;
+
+  if (button.classList.contains('open-replay')) chrome.tabs.create({ url });
+  else if (button.classList.contains('copy-replay')) copyReplay(url, button);
+  else if (button.classList.contains('delete-replay')) deleteReplay(url);
 });
+
+document.getElementById('refresh').addEventListener('click', async () => {
+  await loadReplays();
+  showStatus('List refreshed!');
+});
+
+document.getElementById('copyAll').addEventListener('click', async () => {
+  if (replays.length === 0) {
+    showStatus('No replays to copy!', true);
+    return;
+  }
+  const { length } = replays;
+  try {
+    await navigator.clipboard.writeText(replays.map((replay) => replay.url).join('\n'));
+    showStatus(`Copied ${length} links!`);
+  } catch (error) {
+    showStatus('Failed to copy links', true);
+  }
+});
+
+document.getElementById('export').addEventListener('click', () => {
+  if (replays.length === 0) {
+    showStatus('No replays to export!', true);
+    return;
+  }
+  const exportDate = new Date().toISOString();
+  const json = JSON.stringify({ exportDate, replayCount: replays.length, replays }, null, 2);
+  const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `pokemon-showdown-replays-${exportDate.split('T')[0]}.json`;
+  link.click();
+  URL.revokeObjectURL(url);
+  showStatus(`Exported ${replays.length} replays!`);
+});
+
+document.getElementById('clearAll').addEventListener('click', async () => {
+  if (!confirm('Are you sure you want to delete all saved replays?')) return;
+  try {
+    await send({ type: 'clear' });
+    await loadReplays();
+    showStatus('All replays cleared!');
+  } catch (error) {
+    showStatus('Failed to clear replays', true);
+  }
+});
+
+// ---- Start -----------------------------------------------------------------
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.replays) setReplays(changes.replays.newValue || []);
+});
+
+loadReplays().then(lookUpMissingWinners);

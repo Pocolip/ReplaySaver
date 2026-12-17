@@ -1,0 +1,44 @@
+name: Build extension
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check scripts for syntax errors
+        run: for f in *.js; do node --check "$f"; done
+
+      - name: Collect extension files
+        id: collect
+        run: |
+          mkdir dist
+          cp manifest.json *.js *.html *.png dist/
+
+          # Every file the manifest points to has to be in the package
+          jq -r '.action.default_popup, .action.default_icon, .background.service_worker,
+                 .content_scripts[].js[], .web_accessible_resources[].resources[]' manifest.json |
+            while read -r file; do
+              test -f "dist/$file" || { echo "::error::manifest.json refers to missing file: $file"; exit 1; }
+            done
+
+          echo "version=$(jq -r .version manifest.json)" >> "$GITHUB_OUTPUT"
+
+      # The artifact downloads as a zip with manifest.json at the top level,
+      # which is what the Chrome Web Store expects
+      - uses: actions/upload-artifact@v7
+        with:
+          name: replay-saver-${{ steps.collect.outputs.version }}
+          path: dist/
+          if-no-files-found: error

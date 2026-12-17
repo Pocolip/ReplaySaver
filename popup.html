@@ -1,33 +1,53 @@
 <!DOCTYPE html>
 <html>
 <head>
+  <meta charset="utf-8">
   <title>Showdown Replays</title>
   <style>
     body {
       width: 450px;
       max-height: 550px;
-      overflow-y: auto;
+      box-sizing: content-box;
+      display: flex;
+      flex-direction: column;
       font-family: Arial, sans-serif;
       padding: 10px;
       margin: 0;
       background-color: #f5f5f5;
     }
     .header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 15px;
+      flex: none;
+      margin-bottom: 10px;
       padding-bottom: 10px;
       border-bottom: 1px solid #ddd;
+    }
+    .title-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      height: 28px;
+      margin-bottom: 8px;
+    }
+    .toolbar {
+      display: flex;
+      gap: 8px;
+    }
+    #replayList {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
     }
     h1 {
       margin: 0;
       color: #333;
       font-size: 20px;
+      white-space: nowrap;
     }
     .replay-item {
       border-bottom: 1px solid #eee;
       padding: 10px;
+      height: 76px;
+      box-sizing: border-box;
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -35,13 +55,19 @@
       margin-bottom: 8px;
       border-radius: 4px;
       box-shadow: 0 1px 3px rgba(0,0,0,0.1);
-      transition: box-shadow 0.2s ease;
     }
     .replay-item:hover {
       box-shadow: 0 2px 5px rgba(0,0,0,0.2);
     }
     .replay-meta {
       flex: 1;
+      min-width: 0;
+      margin-right: 10px;
+    }
+    .replay-meta > div {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .replay-format {
       font-weight: bold;
@@ -104,7 +130,11 @@
     .delete-replay:hover {
       background-color: #c33;
     }
+    .copy-replay {
+      min-width: 76px;
+    }
     #clearAll {
+      margin-left: auto;
       background-color: #d44;
     }
     #clearAll:hover {
@@ -123,66 +153,53 @@
       font-weight: bold;
       color: #444;
     }
-    .status-message {
-      padding: 8px 12px;
-      margin: 10px 0;
+    /* Always takes up its space, so messages never move the list */
+    #statusMessage {
+      flex: 1;
+      min-width: 0;
+      padding: 5px 10px;
+      border: 1px solid transparent;
       border-radius: 4px;
-      font-size: 14px;
+      font-size: 13px;
       text-align: center;
-      display: none;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      visibility: hidden;
     }
-    .status-message.success {
+    #statusMessage.success {
+      visibility: visible;
       background-color: #dff0d8;
       color: #3c763d;
-      border: 1px solid #d6e9c6;
+      border-color: #d6e9c6;
     }
-    .status-message.error {
+    #statusMessage.error {
+      visibility: visible;
       background-color: #f2dede;
       color: #a94442;
-      border: 1px solid #ebccd1;
-    }
-    .settings-panel {
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      background-color: rgba(255,255,255,0.95);
-      z-index: 100;
-      padding: 20px;
-      display: none;
-    }
-    .setting-item {
-      margin-bottom: 15px;
-    }
-    .setting-item label {
-      display: block;
-      margin-bottom: 5px;
-    }
-    .setting-item input[type="number"] {
-      width: 80px;
-      padding: 5px;
-    }
-    .setting-buttons {
-      display: flex;
-      justify-content: flex-end;
-      gap: 10px;
-      margin-top: 20px;
-    }
-    .actions-row {
-      margin-top: 10px;
-      display: flex;
-      justify-content: flex-end;
+      border-color: #ebccd1;
     }
   </style>
 </head>
 <body>
   <div class="header">
-    <h1>Showdown Replays</h1>
-    <button id="clearAll">Clear All</button>
+    <div class="title-row">
+      <h1>Showdown Replays</h1>
+      <div id="statusMessage" role="status"></div>
+    </div>
+    <div class="toolbar">
+      <button id="refresh">Refresh List</button>
+      <button id="copyAll">Copy All Links</button>
+      <button id="export">Export Data</button>
+      <button id="clearAll">Clear All</button>
+    </div>
+  </div>
+  <div id="emptyState" class="empty-state" hidden>
+    <p>No replays saved yet.</p>
+    <p>Replays will automatically be saved when your battles start.</p>
   </div>
   <div id="replayList"></div>
-  
+
   <script src="popup.js"></script>
 </body>
 </html>
